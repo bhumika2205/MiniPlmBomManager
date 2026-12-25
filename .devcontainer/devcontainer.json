@@ -1,0 +1,19 @@
+{
+  "name": "Mini-PLM & BOM Manager (.NET 8)",
+  "image": "mcr.microsoft.com/devcontainers/dotnet:1-8.0-bookworm",
+  "forwardPorts": [5180],
+  "portsAttributes": {
+    "5180": {
+      "label": "Mini-PLM Dashboard & Swagger",
+      "onAutoForward": "openBrowserOnce"
+    }
+  },
+  "postCreateCommand": "dotnet restore MiniPlmBomManager.sln && sed -i 's/\\r$//' run.sh && chmod +x run.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-dotnettools.csharp"
+      ]
+    }
+  }
+}

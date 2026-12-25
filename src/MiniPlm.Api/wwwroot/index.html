@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini-PLM &amp; BOM Manager</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">PLM</div>
+      <div>
+        <h1>Mini-PLM &amp; BOM Manager</h1>
+        <p class="subtitle">C# / .NET 8 &bull; Digital Thread &bull; Multi-Level BOM DAG &bull; ECR Workflow</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-ghost" href="/swagger" target="_blank" rel="noopener">Swagger API Docs &#8599;</a>
+      <button class="btn btn-primary" id="btnOpenNewPart">+ New Part</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Toast Banner -->
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid" id="kpiGrid">
+      <div class="kpi-card"><span class="kpi-label">Total Parts</span><strong class="kpi-value" id="kpiParts">—</strong></div>
+      <div class="kpi-card"><span class="kpi-label">Released</span><strong class="kpi-value text-green" id="kpiReleased">—</strong></div>
+      <div class="kpi-card"><span class="kpi-label">In Design / Review</span><strong class="kpi-value text-blue" id="kpiWip">—</strong></div>
+      <div class="kpi-card"><span class="kpi-label">BOM Links</span><strong class="kpi-value" id="kpiLinks">—</strong></div>
+      <div class="kpi-card"><span class="kpi-label">Pending ECRs</span><strong class="kpi-value text-amber" id="kpiPendingEcrs">—</strong></div>
+      <div class="kpi-card"><span class="kpi-label">Revisions</span><strong class="kpi-value" id="kpiRevisions">—</strong></div>
+    </section>
+
+    <!-- Tab Bar -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="parts">Parts &amp; Lifecycle</button>
+      <button class="tab" data-tab="bom">BOM Tree Explorer</button>
+      <button class="tab" data-tab="impact">Where-Used &amp; Risk</button>
+      <button class="tab" data-tab="ecr">Change Requests (ECR)</button>
+      <button class="tab" data-tab="audit">Audit Trail</button>
+    </nav>
+
+    <!-- TAB 1: PARTS -->
+    <section class="panel active" id="tab-parts">
+      <div class="panel-toolbar">
+        <input type="text" id="partSearch" class="input" placeholder="Search part number or name..." />
+        <select id="partStatusFilter" class="select">
+          <option value="">All Lifecycle States</option>
+          <option value="InDesign">InDesign</option>
+          <option value="InReview">InReview</option>
+          <option value="Released">Released</option>
+          <option value="Obsolete">Obsolete</option>
+        </select>
+        <select id="partTypeFilter" class="select">
+          <option value="">All Types</option>
+          <option value="Assembly">Assembly</option>
+          <option value="Component">Component</option>
+          <option value="RawMaterial">RawMaterial</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Part #</th>
+              <th>Name</th>
+              <th>Type</th>
+              <th>Rev</th>
+              <th>Status</th>
+              <th class="num">Direct Cost</th>
+              <th class="num">Roll-up Cost</th>
+              <th class="num">Roll-up Wt (kg)</th>
+              <th>Lifecycle Actions</th>
+            </tr>
+          </thead>
+          <tbody id="partsTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: BOM TREE -->
+    <section class="panel" id="tab-bom">
+      <div class="split-layout">
+        <div class="card">
+          <div class="card-header">
+            <h2>Multi-Level BOM Tree</h2>
+            <select id="bomRootSelect" class="select"></select>
+          </div>
+          <div class="rollup-summary" id="bomRollupBar"></div>
+          <div id="bomTreeContainer" class="tree-container"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Link Child Part</h2>
+            <span class="badge badge-info">3-Color DFS Cycle Guard</span>
+          </div>
+          <p class="helper-text">
+            Add a parent &rarr; child relationship. Diamond DAGs (shared fasteners) are allowed, while circular references are blocked automatically.
+          </p>
+          <form id="addEdgeForm" class="form-stack">
+            <label>Parent Assembly
+              <select id="edgeParentSelect" class="select" required></select>
+            </label>
+            <label>Child Part
+              <select id="edgeChildSelect" class="select" required></select>
+            </label>
+            <label>Quantity per Parent
+              <input type="number" id="edgeQty" class="input" value="1" min="1" max="100000" required />
+            </label>
+            <label>Reference Note
+              <input type="text" id="edgeNote" class="input" placeholder="e.g. Rear Mount Bracket" />
+            </label>
+            <button type="submit" class="btn btn-primary">Add BOM Link</button>
+          </form>
+          <div id="cycleAlert" class="alert alert-danger hidden"></div>
+
+          <h3 class="sub-heading">Existing Direct Links</h3>
+          <div class="mini-list" id="edgeList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WHERE-USED & IMPACT -->
+    <section class="panel" id="tab-impact">
+      <div class="card">
+        <div class="card-header">
+          <h2>Where-Used Traceability &amp; Change Impact Score</h2>
+          <select id="impactPartSelect" class="select"></select>
+        </div>
+        <div id="impactSummary" class="impact-banner"></div>
+        <div class="two-col">
+          <div>
+            <h3 class="sub-heading">C# Reverse-BFS Result</h3>
+            <table class="data-table compact">
+              <thead>
+                <tr><th>Assembly</th><th>Name</th><th>Status</th><th class="num">Depth</th><th class="num">Total Qty Needed</th></tr>
+              </thead>
+              <tbody id="impactBfsBody"></tbody>
+            </table>
+          </div>
+          <div>
+            <h3 class="sub-heading">SQL Recursive CTE Verification</h3>
+            <table class="data-table compact">
+              <thead>
+                <tr><th>Assembly</th><th>Name</th><th class="num">Depth</th><th class="num">Path Qty</th></tr>
+              </thead>
+              <tbody id="impactSqlBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ECR -->
+    <section class="panel" id="tab-ecr">
+      <div class="split-layout ecr-layout">
+        <div class="card">
+          <div class="card-header">
+            <h2>Engineering Change Requests</h2>
+          </div>
+          <div id="ecrList" class="ecr-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2>Submit New ECR</h2>
+          </div>
+          <p class="helper-text">
+            Released parts cannot be edited directly. Approving an ECR runs inside an ACID transaction to bump revision (<code>v1.0 &rarr; v1.1</code>) and record a snapshot.
+          </p>
+          <form id="newEcrForm" class="form-stack">
+            <label>Target Part
+              <select id="ecrPartSelect" class="select" required></select>
+            </label>
+            <label>Title
+              <input type="text" id="ecrTitle" class="input" placeholder="e.g. Upgrade housing alloy" required />
+            </label>
+            <label>Reason / Justification
+              <textarea id="ecrReason" class="input" rows="2" placeholder="Why is this engineering change needed?" required></textarea>
+            </label>
+            <div class="two-col-tight">
+              <label>Requested By
+                <input type="text" id="ecrRequester" class="input" value="Bhumika Pise" required />
+              </label>
+              <label>Priority
+                <select id="ecrPriority" class="select">
+                  <option value="Low">Low</option>
+                  <option value="Medium" selected>Medium</option>
+                  <option value="High">High</option>
+                  <option value="Critical">Critical</option>
+                </select>
+              </label>
+            </div>
+            <div class="two-col-tight">
+              <label>Proposed Unit Cost (&#8377;, optional)
+                <input type="number" step="0.01" id="ecrCost" class="input" placeholder="Leave blank to keep" />
+              </label>
+              <label>Proposed Weight (kg, optional)
+                <input type="number" step="0.001" id="ecrWeight" class="input" placeholder="Leave blank to keep" />
+              </label>
+            </div>
+            <button type="submit" class="btn btn-primary">Submit Change Request</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: AUDIT TRAIL -->
+    <section class="panel" id="tab-audit">
+      <div class="card">
+        <div class="card-header">
+          <h2>Digital Thread Audit Log</h2>
+          <button class="btn btn-ghost-dark" id="btnRefreshAudit">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Timestamp (UTC)</th><th>Entity</th><th>Code</th><th>Action</th><th>Details</th><th>Performed By</th></tr>
+            </thead>
+            <tbody id="auditTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Create Part -->
+  <div id="newPartModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="card-header">
+        <h2>Create New Part</h2>
+        <button class="btn-icon" id="btnCloseNewPart">&times;</button>
+      </div>
+      <form id="newPartForm" class="form-stack">
+        <div class="two-col-tight">
+          <label>Part Type (Factory Prefix)
+            <select id="npType" class="select">
+              <option value="Assembly">Assembly (ASM-)</option>
+              <option value="Component" selected>Component (CMP-)</option>
+              <option value="RawMaterial">RawMaterial (RAW-)</option>
+            </select>
+          </label>
+          <label>Custom Part # (optional)
+            <input type="text" id="npCode" class="input" placeholder="Auto-generated" />
+          </label>
+        </div>
+        <label>Name
+          <input type="text" id="npName" class="input" placeholder="e.g. Cooling Fan Shroud" required />
+        </label>
+        <label>Description
+          <textarea id="npDesc" class="input" rows="2" placeholder="Engineering specification"></textarea>
+        </label>
+        <div class="two-col-tight">
+          <label>Direct Unit Cost (&#8377;)
+            <input type="number" step="0.01" min="0" id="npCost" class="input" value="0" required />
+          </label>
+          <label>Direct Weight (kg)
+            <input type="number" step="0.001" min="0" id="npWeight" class="input" value="0.5" required />
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost-dark" id="btnCancelNewPart">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Part</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Part Detail & Revisions -->
+  <div id="detailModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="card-header">
+        <h2 id="detailTitle">Part Details</h2>
+        <button class="btn-icon" id="btnCloseDetail">&times;</button>
+      </div>
+      <div id="detailBody"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
